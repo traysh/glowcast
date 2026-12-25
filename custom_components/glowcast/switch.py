@@ -1,5 +1,6 @@
 """The switch that starts and stops syncing (architecture 4.3)."""
 
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -11,7 +12,8 @@ from homeassistant.helpers.restore_state import (
     RestoreEntity,
 )
 
-from .entity import GlowcastEntity
+from .const import CONF_ADAPTIVE_BRIGHTNESS
+from .entity import GlowcastEntity, GlowcastSettingEntity
 from .runtime import GlowcastConfigEntry
 
 
@@ -21,7 +23,9 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add the switch for this entry."""
-    async_add_entities([GlowcastSwitch(hass, entry)])
+    async_add_entities(
+        [GlowcastSwitch(hass, entry), GlowcastAdaptiveBrightness(hass, entry)]
+    )
 
 
 # In the switch's stored state: whether it synced when Home Assistant stopped.
@@ -67,3 +71,24 @@ class GlowcastSwitch(GlowcastEntity, SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Stop syncing and release the lights."""
         await self._data.async_stop()
+
+
+class GlowcastAdaptiveBrightness(GlowcastSettingEntity, SwitchEntity):
+    """Follow picture luminosity, or use the configured constant brightness."""
+
+    def __init__(self, hass: HomeAssistant, entry: GlowcastConfigEntry) -> None:
+        """Initialize the brightness mode setting."""
+        super().__init__(hass, entry, CONF_ADAPTIVE_BRIGHTNESS)
+
+    @property
+    def is_on(self) -> bool:
+        """Whether the brightness follows the picture."""
+        return self._settings.adaptive_brightness
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Use adaptive brightness."""
+        self._store(replace(self._settings, adaptive_brightness=True))
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Use constant brightness."""
+        self._store(replace(self._settings, adaptive_brightness=False))

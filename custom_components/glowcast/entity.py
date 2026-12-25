@@ -9,7 +9,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import CONF_SOURCE, CONF_TYPE, DOMAIN
 from .core.pipeline import Settings
-from .settings import read_settings, write_settings
+from .settings import merge_settings, read_settings
 from .sources import SOURCES
 
 if TYPE_CHECKING:
@@ -76,5 +76,5 @@ class GlowcastSettingEntity(GlowcastEntity):
     def _store(self, settings: Settings) -> None:
         """Store the settings; the update listener passes them on."""
         self.hass.config_entries.async_update_entry(
-            self._entry, options={**self._entry.options, **write_settings(settings)}
+            self._entry, options=merge_settings(self._entry.options, settings)
         )

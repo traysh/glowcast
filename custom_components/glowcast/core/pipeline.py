@@ -134,6 +134,8 @@ class Settings:
     intensity: int  # 0-200 %
     update_rate: UpdateRate
     liveliness: Liveliness = Liveliness.NORMAL  # #16
+    adaptive_brightness: bool = True
+    minimum_brightness: int = 0  # percent, capped by brightness
 
 
 class Clock(Protocol):
@@ -589,7 +591,12 @@ class Pipeline:
         now = self._clock.now()
         brightness = self._settings.brightness / 100
         # Always asked, so the fades between frames go on under the test.
-        colors = self._lights.colors(now, brightness)
+        colors = self._lights.colors(
+            now,
+            brightness,
+            adaptive_brightness=self._settings.adaptive_brightness,
+            minimum_brightness=self._settings.minimum_brightness / 100,
+        )
         if self._test is not None:
             if (test := self._test.colors(now, brightness)) is not None:
                 self._test_sent = test

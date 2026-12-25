@@ -7,7 +7,7 @@ from homeassistant.const import PERCENTAGE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_BRIGHTNESS, CONF_INTENSITY
+from .const import CONF_BRIGHTNESS, CONF_INTENSITY, CONF_MINIMUM_BRIGHTNESS
 from .entity import GlowcastSettingEntity
 from .outputs import output_entities
 from .runtime import GlowcastConfigEntry
@@ -22,6 +22,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             GlowcastPercentage(hass, entry, CONF_BRIGHTNESS, 1, 100),
+            GlowcastPercentage(hass, entry, CONF_MINIMUM_BRIGHTNESS, 0, 100),
             GlowcastPercentage(hass, entry, CONF_INTENSITY, 0, 200),
             *output_entities(hass, entry, Platform.NUMBER),
         ]

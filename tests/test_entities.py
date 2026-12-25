@@ -58,6 +58,8 @@ TV_ID = "tv-unique-id"
 BRIDGE_ID = "bridge-unique-id"
 SWITCH = "switch.glowcast_living_room_tv"
 BRIGHTNESS = "number.glowcast_living_room_tv_brightness"
+MINIMUM_BRIGHTNESS = "number.glowcast_living_room_tv_minimum_brightness"
+ADAPTIVE_BRIGHTNESS = "switch.glowcast_living_room_tv_adaptive_brightness"
 INTENSITY = "number.glowcast_living_room_tv_intensity"
 UPDATE_RATE = "select.glowcast_living_room_tv_update_rate"
 LIVELINESS = "select.glowcast_living_room_tv_liveliness"
@@ -189,6 +191,8 @@ def has_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) -> bool:
             "en",
             {
                 BRIGHTNESS: "Brightness",
+                MINIMUM_BRIGHTNESS: "Minimum brightness",
+                ADAPTIVE_BRIGHTNESS: "Adaptive brightness",
                 INTENSITY: "Intensity",
                 UPDATE_RATE: "Update rate",
                 LIVELINESS: "Liveliness",
@@ -200,6 +204,8 @@ def has_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) -> bool:
             "nl",
             {
                 BRIGHTNESS: "Helderheid",
+                MINIMUM_BRIGHTNESS: "Minimale helderheid",
+                ADAPTIVE_BRIGHTNESS: "Adaptieve helderheid",
                 INTENSITY: "Intensiteit",
                 UPDATE_RATE: "Updatefrequentie",
                 LIVELINESS: "Levendigheid",
@@ -233,6 +239,8 @@ async def test_the_entities(
     assert {entity.unique_id for entity in entities} == {
         entry.entry_id,  # the switch, as in v0.1
         f"{entry.entry_id}_brightness",
+        f"{entry.entry_id}_minimum_brightness",
+        f"{entry.entry_id}_adaptive_brightness",
         f"{entry.entry_id}_intensity",
         f"{entry.entry_id}_update_rate",
         f"{entry.entry_id}_liveliness",
@@ -343,6 +351,30 @@ async def test_a_setting_while_syncing_reaches_the_pipeline_without_a_restart(
     assert STATE_OFF not in switch_states
     assert state(hass, entity_id) == str(value)
     assert entry.options[key] == value
+    await switch(hass, SERVICE_TURN_OFF)
+
+
+async def test_brightness_mode_changes_without_restart(
+    hass: HomeAssistant, fakes: FakeAdapters
+) -> None:
+    entry = await setup(hass)
+    assert state(hass, ADAPTIVE_BRIGHTNESS) == STATE_ON
+    assert float(state(hass, MINIMUM_BRIGHTNESS)) == 0
+    await switch(hass, SERVICE_TURN_ON)
+    await call(hass, "switch", SERVICE_TURN_OFF, entity_id=ADAPTIVE_BRIGHTNESS)
+    await set_number(hass, MINIMUM_BRIGHTNESS, 50)
+    [running] = FakePipeline.instances
+    assert running.updates[-1].adaptive_brightness is False
+    assert running.updates[-1].minimum_brightness == 50
+    assert entry.options["adaptive_brightness"] is False
+    assert entry.options["minimum_brightness"] == 50
+    await call(hass, "switch", SERVICE_TURN_ON, entity_id=ADAPTIVE_BRIGHTNESS)
+    await set_number(hass, MINIMUM_BRIGHTNESS, 0)
+    assert running.updates[-1].adaptive_brightness is True
+    assert running.updates[-1].minimum_brightness == 0
+    assert "adaptive_brightness" not in entry.options
+    assert "minimum_brightness" not in entry.options
+    assert fakes.log == ["source.start", "output.start"]
     await switch(hass, SERVICE_TURN_OFF)
 
 
@@ -785,7 +817,7 @@ async def test_the_output_type_provides_what_follows_the_tv(
     assert f"{entry.entry_id}_entertainment_area" not in unique_ids
     # The common settings, the switch, the two sensors (#14), the test
     # button (#182) and the hardware check (#115).
-    assert len(unique_ids) == 9 + len(expected)
+    assert len(unique_ids) == 11 + len(expected)
 
 
 async def test_an_unknown_output_type_still_gets_the_common_settings(
@@ -804,10 +836,12 @@ async def test_an_unknown_output_type_still_gets_the_common_settings(
         "button",
         "number",
         "number",
+        "number",
         "select",
         "select",
         "sensor",
         "sensor",
+        "switch",
         "switch",
     ]
 

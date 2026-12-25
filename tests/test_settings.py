@@ -15,7 +15,11 @@ from custom_components.glowcast.const import (
 )
 from custom_components.glowcast.core.liveliness import Liveliness
 from custom_components.glowcast.core.pipeline import Settings, UpdateRate
-from custom_components.glowcast.settings import read_settings, write_settings
+from custom_components.glowcast.settings import (
+    merge_settings,
+    read_settings,
+    write_settings,
+)
 
 STORED = {
     "brightness": 60,
@@ -93,6 +97,25 @@ def test_the_form_s_floats_are_stored_as_whole_numbers() -> None:
     assert all(type(stored[key]) is int for key in ("brightness", "intensity"))
     assert type(stored["update_rate"]) is str
     assert type(stored["liveliness"]) is str
+
+
+def test_brightness_options_round_trip_and_reset() -> None:
+    options = {**STORED, "adaptive_brightness": False, "minimum_brightness": 50}
+    settings = read_settings(options)
+    assert not settings.adaptive_brightness
+    assert settings.minimum_brightness == 50
+    assert write_settings(settings) == options
+    assert merge_settings({**options, "output": {}}, read_settings(STORED)) == {
+        **STORED,
+        "output": {},
+    }
+    assert read_settings({}).adaptive_brightness
+    assert read_settings({}).minimum_brightness == 0
+
+
+@pytest.mark.parametrize(("value", "expected"), [(-1, 0), (101, 100), ("bad", 0)])
+def test_invalid_minimum_brightness(value: object, expected: int) -> None:
+    assert read_settings({"minimum_brightness": value}).minimum_brightness == expected
 
 
 def test_the_update_rates_offered_come_from_the_enum() -> None:

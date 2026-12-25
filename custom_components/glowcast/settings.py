@@ -8,13 +8,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from .const import (
+    CONF_ADAPTIVE_BRIGHTNESS,
     CONF_BRIGHTNESS,
     CONF_INTENSITY,
     CONF_LIVELINESS,
+    CONF_MINIMUM_BRIGHTNESS,
     CONF_UPDATE_RATE,
+    DEFAULT_ADAPTIVE_BRIGHTNESS,
     DEFAULT_BRIGHTNESS,
     DEFAULT_INTENSITY,
     DEFAULT_LIVELINESS,
+    DEFAULT_MINIMUM_BRIGHTNESS,
     DEFAULT_UPDATE_RATE,
 )
 from .core.liveliness import Liveliness
@@ -35,17 +39,46 @@ def read_settings(options: Mapping[str, Any]) -> Settings:
         intensity=int(options.get(CONF_INTENSITY, DEFAULT_INTENSITY)),
         update_rate=_update_rate(options.get(CONF_UPDATE_RATE, DEFAULT_UPDATE_RATE)),
         liveliness=_liveliness(options.get(CONF_LIVELINESS, DEFAULT_LIVELINESS)),
+        adaptive_brightness=options.get(
+            CONF_ADAPTIVE_BRIGHTNESS, DEFAULT_ADAPTIVE_BRIGHTNESS
+        ) is not False,
+        minimum_brightness=_minimum_brightness(
+            options.get(CONF_MINIMUM_BRIGHTNESS, DEFAULT_MINIMUM_BRIGHTNESS)
+        ),
     )
 
 
 def write_settings(settings: Settings) -> dict[str, Any]:
     """The settings as they are stored in `options`."""
-    return {
+    result: dict[str, Any] = {
         CONF_BRIGHTNESS: settings.brightness,
         CONF_INTENSITY: settings.intensity,
         CONF_UPDATE_RATE: settings.update_rate.value,
         CONF_LIVELINESS: settings.liveliness.value,
     }
+    # Missing new keys mean the historical behaviour (also on downgrade).
+    if not settings.adaptive_brightness:
+        result[CONF_ADAPTIVE_BRIGHTNESS] = False
+    if settings.minimum_brightness != DEFAULT_MINIMUM_BRIGHTNESS:
+        result[CONF_MINIMUM_BRIGHTNESS] = settings.minimum_brightness
+    return result
+
+
+def merge_settings(options: Mapping[str, Any], settings: Settings) -> dict[str, Any]:
+    """Preserve unrelated options and remove new keys reset to their defaults."""
+    result = dict(options)
+    result.pop(CONF_ADAPTIVE_BRIGHTNESS, None)
+    result.pop(CONF_MINIMUM_BRIGHTNESS, None)
+    result.update(write_settings(settings))
+    return result
+
+
+def _minimum_brightness(value: Any) -> int:
+    """Read the percentage, falling back safely for invalid stored values."""
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_MINIMUM_BRIGHTNESS
 
 
 def _update_rate(value: Any) -> UpdateRate:

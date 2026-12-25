@@ -51,6 +51,61 @@ def picture_then_black(black_at: float) -> LightState:
     return lights
 
 
+# Brightness control
+
+
+@pytest.mark.parametrize(
+    ("adaptive", "minimum", "brightness", "expected"),
+    [
+        (True, 0.0, 1.0, (0.05, 0.1, 0.25)),
+        (True, 0.5, 1.0, (0.1, 0.2, 0.5)),
+        (True, 0.8, 0.4, (0.08, 0.16, 0.4)),
+        (False, 0.0, 1.0, (0.2, 0.4, 1.0)),
+        (False, 0.9, 0.6, (0.12, 0.24, 0.6)),
+    ],
+)
+def test_brightness_control_preserves_colour(
+    adaptive: bool, minimum: float, brightness: float, expected: tuple[float, ...]
+) -> None:
+    lights = LightState()
+    lights.set_target(target((0.05, 0.1, 0.25)), False, 0.0)
+    [color] = lights.colors(
+        0.0, brightness, adaptive_brightness=adaptive, minimum_brightness=minimum
+    )
+    assert color.rgb == pytest.approx(expected)
+
+
+def test_fixed_brightness_preserves_black_glow_and_fade_in() -> None:
+    lights = LightState()
+    lights.set_target(target(BLACK), True, 0.0)
+    assert lights.colors(0.0, 1.0, adaptive_brightness=False)[0].rgb == approx_rgb(
+        GLOW_ONLY
+    )
+    lights = LightState()
+    lights.fade_in({"1": BLACK})
+    lights.set_target(target((0.0, 0.0, 0.3)), False, 0.0)
+    assert lights.colors(0.0, 1.0, adaptive_brightness=False)[0].rgb == BLACK
+    assert lights.colors(FADE_IN / 2, 1.0, adaptive_brightness=False)[0].rgb == (
+        approx_rgb((0, 0, 0.5))
+    )
+    assert lights.colors(FADE_IN, 1.0, adaptive_brightness=False)[0].rgb == (
+        approx_rgb(BLUE)
+    )
+
+
+def test_fixed_brightness_tapers_to_black() -> None:
+    lights = LightState()
+    lights.set_target(target((0.0, 0.0, 0.25)), False, 0.0)
+    lights.set_target(target(BLACK), False, 1.0, cut=None)
+    peaks = [
+        max(lights.colors(t, 1.0, adaptive_brightness=False)[0].rgb)
+        for t in (1.0, 1.5, 1.75, 1.9, 2.0)
+    ]
+    assert peaks == sorted(peaks, reverse=True)
+    assert peaks[0] == 1.0
+    assert peaks[-1] == pytest.approx(0.1)
+
+
 # Fading
 
 

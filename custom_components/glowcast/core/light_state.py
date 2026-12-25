@@ -13,7 +13,7 @@ each light showed before (#153).
 
 from collections.abc import Mapping
 
-from .color_engine import BLACK
+from .color_engine import BLACK, BLACK_LEVEL
 from .models import ChannelColor
 
 GLOW = 0.10  # level of the minimal glow
@@ -132,7 +132,14 @@ class LightState:
         # The lights come back where they were, not from their own state.
         self._fade_in_from = None
 
-    def colors(self, now: float, brightness: float) -> list[ChannelColor]:
+    def colors(
+        self,
+        now: float,
+        brightness: float,
+        *,
+        adaptive_brightness: bool = True,
+        minimum_brightness: float = 0.0,
+    ) -> list[ChannelColor]:
         """The faded colours at `now`, with brightness (0-1) and glow applied."""
         if self._fade_duration > 0:
             progress = min(1.0, (now - self._fade_start) / self._fade_duration)
@@ -153,6 +160,20 @@ class LightState:
             )
             self._current[channel_id] = rgb
             lit = [c * brightness for c in rgb]
+            # Keep the original adaptive path exactly as it was by default.
+            # Scale all components equally: hue and saturation stay intact.
+            # Below the engine black threshold, taper the floor to zero so
+            # fades to/from black still reach the original warm glow smoothly.
+            peak = max(rgb)
+            if peak > 0 and (not adaptive_brightness or minimum_brightness > 0):
+                floor = (
+                    min(brightness, minimum_brightness)
+                    if adaptive_brightness
+                    else brightness
+                )
+                floor *= min(1.0, peak / (BLACK_LEVEL / 255))
+                if floor > max(lit):
+                    lit = [c / peak * floor for c in rgb]
             # The glow is for dark channels: all of it on black, less the
             # closer the brightest component gets to the glow level, none at or
             # above it. So bright colours stay pure, and no component goes

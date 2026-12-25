@@ -632,6 +632,51 @@ async def test_options_flow(
     assert entry.data["bridge"]["app_key"] == "old-app-key"
 
 
+async def test_brightness_options_flow(hass: HomeAssistant) -> None:
+    entry = glowcast_entry(hass)
+    result = await open_area_options(hass, entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"area": "area-tv"}
+    )
+    schema = {str(key): key for key in result["data_schema"].schema}
+    assert schema["adaptive_brightness"].default() is True
+    assert schema["minimum_brightness"].default() == 0
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "brightness": 100,
+            "intensity": 100,
+            "update_rate": "high",
+            "adaptive_brightness": False,
+            "minimum_brightness": 50,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["adaptive_brightness"] is False
+    assert entry.options["minimum_brightness"] == 50
+
+    result = await open_area_options(hass, entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"area": "area-tv"}
+    )
+    schema = {str(key): key for key in result["data_schema"].schema}
+    assert schema["adaptive_brightness"].default() is False
+    assert schema["minimum_brightness"].default() == 50
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "brightness": 100,
+            "intensity": 100,
+            "update_rate": "high",
+            "adaptive_brightness": True,
+            "minimum_brightness": 0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "adaptive_brightness" not in entry.options
+    assert "minimum_brightness" not in entry.options
+
+
 async def test_options_flow_of_an_older_entry(hass: HomeAssistant) -> None:
     """Missing settings and an unknown update rate show their defaults."""
     entry = glowcast_entry(hass, {"brightness": 50, "update_rate": "turbo"})

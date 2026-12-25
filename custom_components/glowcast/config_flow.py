@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -25,9 +26,11 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ADAPTIVE_BRIGHTNESS,
     CONF_BRIGHTNESS,
     CONF_INTENSITY,
     CONF_LIVELINESS,
+    CONF_MINIMUM_BRIGHTNESS,
     CONF_OUTPUT,
     CONF_SOURCE,
     CONF_TYPE,
@@ -40,7 +43,7 @@ from .const import (
 )
 from .outputs import OUTPUT_OPTIONS_STEPS, OUTPUT_STEPS, OUTPUTS
 from .outputs.blocks import output_types
-from .settings import read_settings, write_settings
+from .settings import merge_settings, read_settings, write_settings
 from .sources import SOURCE_STEPS, SOURCES
 
 
@@ -229,6 +232,7 @@ class GlowcastOptionsBase(OptionsFlow):
         """Brightness, intensity, the update rate and the liveliness; then store
         everything."""
         entry = self.config_entry
+        settings = read_settings(entry.options)
         if user_input is not None:
             if self._data and {**entry.data, **self._data} != entry.data:
                 # Before the options, so the output finds its data when the
@@ -236,14 +240,19 @@ class GlowcastOptionsBase(OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     entry, data={**entry.data, **self._data}
                 )
-            return self.async_create_entry(
-                data={
-                    **entry.options,
-                    CONF_OUTPUT: self._output,
-                    **write_settings(read_settings(user_input)),
+            updated = read_settings(
+                {
+                    CONF_ADAPTIVE_BRIGHTNESS: settings.adaptive_brightness,
+                    CONF_MINIMUM_BRIGHTNESS: settings.minimum_brightness,
+                    **user_input,
                 }
             )
-        settings = read_settings(entry.options)
+            return self.async_create_entry(
+                data={
+                    **merge_settings(entry.options, updated),
+                    CONF_OUTPUT: self._output,
+                }
+            )
         return self.async_show_form(
             step_id="settings",
             data_schema=vol.Schema(
@@ -251,6 +260,14 @@ class GlowcastOptionsBase(OptionsFlow):
                     vol.Required(CONF_BRIGHTNESS, default=settings.brightness): (
                         _percentage(1, 100)
                     ),
+                    vol.Optional(
+                        CONF_ADAPTIVE_BRIGHTNESS,
+                        default=settings.adaptive_brightness,
+                    ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_MINIMUM_BRIGHTNESS,
+                        default=settings.minimum_brightness,
+                    ): _percentage(0, 100),
                     vol.Required(CONF_INTENSITY, default=settings.intensity): (
                         _percentage(0, 200)
                     ),

@@ -11,6 +11,8 @@ CONF_OUTPUT = "output"
 CONF_TYPE = "type"
 CONF_UNIQUE_ID = "unique_id"
 CONF_BRIGHTNESS = "brightness"
+CONF_ADAPTIVE_BRIGHTNESS = "adaptive_brightness"
+CONF_MINIMUM_BRIGHTNESS = "minimum_brightness"
 CONF_INTENSITY = "intensity"
 CONF_UPDATE_RATE = "update_rate"
 CONF_LIVELINESS = "liveliness"
@@ -29,6 +31,8 @@ UPDATE_RATES = [rate.value for rate in UpdateRate]
 LIVELINESS_LEVELS = [level.value for level in Liveliness]
 
 DEFAULT_BRIGHTNESS = 80
+DEFAULT_ADAPTIVE_BRIGHTNESS = True
+DEFAULT_MINIMUM_BRIGHTNESS = 0
 DEFAULT_INTENSITY = 100
 DEFAULT_UPDATE_RATE = UpdateRate.HIGH.value
 # Normal is v0.4, so an entry from before the setting keeps its lights (#16).
