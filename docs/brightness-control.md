@@ -1,5 +1,9 @@
 # Brightness control
 
+Historical v0.5.1 contract. See [Brightness ownership](color-only.md) for
+the v0.5.2 selector, migration and Color only policy. The two original
+brightness modes retain the behavior specified below.
+
 ## User-facing settings
 
 The existing **Brightness** (1–100%, default 80%) retains its entity ID and

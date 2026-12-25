@@ -1844,3 +1844,23 @@ async def test_a_cut_shows_at_once() -> None:
     done = [rgb for t, rgb in sends if t >= first + CUT_FADE]
     assert done[0] == pytest.approx((0.0, 0.0, 1.0), abs=0.01)
     assert await h.stop() == StopReason.USER
+
+
+async def test_color_only_live_policy_and_alternate_stream(monkeypatch) -> None:
+    h = Harness(brightness=20)
+    modes: list[bool] = []
+    monkeypatch.setattr(h.output, "set_color_only", modes.append, raising=False)
+    await h.start()
+    await h.clock.advance(FADE_IN + 1)
+    h.pipeline.update_settings(Settings(20, 100, UpdateRate.HIGH, color_only=True))
+    await h.clock.advance(1)
+    assert modes == [True]
+    color = h.output.sent[-1][1][0]
+    assert max(color.color_only_rgb) == pytest.approx(1.0)
+    assert max(color.rgb) <= 0.2
+    h.pipeline.update_settings(Settings(20, 100, UpdateRate.HIGH))
+    await h.clock.advance(1)
+    assert modes == [True, False]
+    assert h.output.sent[-1][1][0].color_only_rgb is None
+    assert h.log.count("output.start") == 1
+    assert await h.stop() is StopReason.USER

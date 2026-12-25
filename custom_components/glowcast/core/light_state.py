@@ -62,8 +62,12 @@ class LightState:
         # glow): from each light's own state, from the first target on.
         self._fade_in_from: dict[str, RGB] | None = None
         self._fade_in_start: float | None = None
+        self._fade_in_chroma: dict[str, RGB] = {}
 
-    def fade_in(self, starts: Mapping[str, RGB | None]) -> None:
+    def fade_in(
+        self, starts: Mapping[str, RGB | None], *,
+        chroma: Mapping[str, RGB] | None = None,
+    ) -> None:
         """The lights were just claimed: fade the first colours in.
 
         `starts` has what each channel showed before, as it is sent (0-1); a
@@ -75,6 +79,7 @@ class LightState:
             channel_id: rgb for channel_id, rgb in starts.items() if rgb is not None
         }
         self._fade_in_start = None
+        self._fade_in_chroma = dict(chroma or {})
 
     def set_target(
         self,
@@ -139,6 +144,7 @@ class LightState:
         *,
         adaptive_brightness: bool = True,
         minimum_brightness: float = 0.0,
+        color_only: bool = False,
     ) -> list[ChannelColor]:
         """The faded colours at `now`, with brightness (0-1) and glow applied."""
         if self._fade_duration > 0:
@@ -186,7 +192,24 @@ class LightState:
                 own = self._fade_in_from.get(channel_id, BLACK)
                 sent = [o + (c - o) * fade_in for o, c in zip(own, sent, strict=True)]
             r, g, b = sent
-            colors.append(ChannelColor(channel_id, (r, g, b)))
+            # Keep the regular RGB stream for Hue and all legacy outputs.
+            # This alternate stream is independent of both brightness sliders.
+            chroma = None
+            if color_only:
+                chroma = _chroma(rgb)
+                if fade_in < 1.0 and self._fade_in_from is not None:
+                    own = self._fade_in_chroma.get(
+                        channel_id, self._fade_in_from.get(channel_id, BLACK)
+                    )
+                    if max(own) > 0:
+                        start = _normalize(own)
+                        chroma = _normalize(
+                            tuple(
+                                o + (c - o) * fade_in
+                                for o, c in zip(start, chroma, strict=True)
+                            )
+                        )
+            colors.append(ChannelColor(channel_id, (r, g, b), chroma))
         return colors
 
     def _fade_in_progress(self, now: float) -> float:
@@ -215,3 +238,25 @@ class LightState:
         if self._black_since is None:
             self._black_since = now
         return now - self._black_since < BLACK_HOLD
+
+
+def _normalize(rgb: RGB) -> RGB:
+    """Full chromaticity; black has no chromaticity."""
+    peak = max(rgb)
+    if peak <= 0:
+        return GLOW_COLOR
+    r, g, b = rgb
+    return r / peak, g / peak, b / peak
+
+
+def _chroma(rgb: RGB) -> RGB:
+    """Fixed 100% colour with the original near-black warm-glow transition."""
+    peak = max(rgb)
+    if peak <= 0:
+        return GLOW_COLOR
+    level = min(1.0, peak / (BLACK_LEVEL / 255))
+    lit = tuple(c / peak * level for c in rgb)
+    share = max(0.0, 1 - level / GLOW)
+    return _normalize(
+        tuple(c + share * GLOW * w for c, w in zip(lit, GLOW_COLOR, strict=True))
+    )

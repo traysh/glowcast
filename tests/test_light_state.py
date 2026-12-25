@@ -421,3 +421,44 @@ def test_resume_does_not_stretch_the_next_fade_over_the_gap() -> None:
     lights.set_target(target(LILAC), False, 7.0)  # 6 s later, after the retry
     assert rgb_at(lights, 7.5) == approx_rgb((0.70, 0.2, 0.30))
     assert rgb_at(lights, 8.0) == approx_rgb(LILAC)
+
+
+@pytest.mark.parametrize("brightness", [0.01, 0.2, 1.0])
+@pytest.mark.parametrize("adaptive", [True, False])
+def test_color_only_chromaticity_independent_of_brightness(
+    brightness: float, adaptive: bool
+) -> None:
+    lights = LightState()
+    lights.set_target(target((0.05, 0.1, 0.25)), False, 0.0)
+    [color] = lights.colors(
+        0.0, brightness, adaptive_brightness=adaptive,
+        minimum_brightness=0.8, color_only=True,
+    )
+    assert color.color_only_rgb == pytest.approx((0.2, 0.4, 1.0))
+    [ordinary] = lights.colors(
+        0.0, brightness, adaptive_brightness=adaptive, minimum_brightness=0.8
+    )
+    assert ordinary.rgb == color.rgb
+    assert ordinary.color_only_rgb is None
+
+
+def test_color_only_fade_and_black_are_independent_of_brightness() -> None:
+    lights = LightState()
+    lights.fade_in({"1": (0.1, 0.0, 0.0)})
+    lights.set_target(target(BLUE), False, 0.0)
+    [color] = lights.colors(FADE_IN / 2, 0.01, color_only=True)
+    assert color.color_only_rgb == pytest.approx((1, 0, 1))
+    [color] = lights.colors(FADE_IN, 0.01, color_only=True)
+    assert color.color_only_rgb == pytest.approx(BLUE)
+    lights.set_target(target(BLACK), False, 3.0, cut=None)
+    [color] = lights.colors(6.0, 0.01, color_only=True)
+    assert color.color_only_rgb == pytest.approx(WARM)
+
+
+def test_color_only_uses_independent_test_fade_start() -> None:
+    lights = LightState()
+    lights.fade_in({"1": WARM}, chroma={"1": RED})
+    lights.set_target(target(BLUE), False, 0.0)
+    [color] = lights.colors(FADE_IN / 2, 0.2, color_only=True)
+    assert color.color_only_rgb == pytest.approx((1, 0, 1))
+    assert color.rgb != color.color_only_rgb

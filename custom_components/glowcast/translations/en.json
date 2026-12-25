@@ -175,19 +175,19 @@
         "description": "These settings are also on Glowcast's device page, under Configuration, where you can change them while syncing and use them in automations.",
         "data": {
           "brightness": "Brightness",
-          "adaptive_brightness": "Adaptive brightness",
           "minimum_brightness": "Minimum brightness",
           "intensity": "Intensity",
           "update_rate": "Update rate",
-          "liveliness": "Liveliness"
+          "liveliness": "Liveliness",
+          "brightness_mode": "Brightness mode"
         },
         "data_description": {
           "brightness": "How bright the lights are at most.",
-          "adaptive_brightness": "Follow picture luminosity. Turn off for constant brightness; black regions still use the warm glow.",
           "minimum_brightness": "Minimum output brightness in adaptive mode, capped by Brightness. Black and near-black fades are exempt.",
           "intensity": "How vivid the colours are: 0% is almost white, 100% is as on screen, 200% is extra vivid.",
           "update_rate": "How often the picture is read. The lights always fade smoothly in between.",
-          "liveliness": "How lively the lights react. Calm: everything fades softly, also scene changes, with softer colours. Normal: scene changes show at once, small changes stay soft. Lively: more changes show at once, with more saturated colours."
+          "liveliness": "How lively the lights react. Calm: everything fades softly, also scene changes, with softer colours. Normal: scene changes show at once, small changes stay soft. Lively: more changes show at once, with more saturated colours.",
+          "brightness_mode": "Adaptive follows the picture; fixed uses the configured brightness. Color only leaves Home Assistant light brightness and power to other controllers. Hue Entertainment keeps its previous brightness mode."
         }
       },
       "bridge": {
@@ -324,6 +324,13 @@
         "ambient": "Ambient (the middle of the picture)",
         "custom": "Fine-tune"
       }
+    },
+    "brightness_mode": {
+      "options": {
+        "adaptive": "Adaptive",
+        "fixed": "Fixed",
+        "color_only": "Color only (HA lights)"
+      }
     }
   },
   "entity": {
@@ -333,11 +340,6 @@
       },
       "hardware_check": {
         "name": "Run hardware check"
-      }
-    },
-    "switch": {
-      "adaptive_brightness": {
-        "name": "Adaptive brightness"
       }
     },
     "number": {
@@ -376,6 +378,14 @@
         "name": "Lights",
         "state": {
           "chosen_lights": "Chosen lights"
+        }
+      },
+      "brightness_mode": {
+        "name": "Brightness mode",
+        "state": {
+          "adaptive": "Adaptive",
+          "fixed": "Fixed",
+          "color_only": "Color only (HA lights)"
         }
       }
     },

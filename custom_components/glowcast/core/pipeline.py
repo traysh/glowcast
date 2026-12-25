@@ -32,6 +32,7 @@ from .ports import (
     SourceAuthFailed,
     SourceNotSupported,
     SourceUnavailable,
+    set_output_color_only,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,6 +137,14 @@ class Settings:
     liveliness: Liveliness = Liveliness.NORMAL  # #16
     adaptive_brightness: bool = True
     minimum_brightness: int = 0  # percent, capped by brightness
+    color_only: bool = False  # HA light outputs only
+
+    @property
+    def brightness_mode(self) -> str:
+        """The UI mode; adaptive_brightness retains the Hue fallback."""
+        if self.color_only:
+            return "color_only"
+        return "adaptive" if self.adaptive_brightness else "fixed"
 
 
 class Clock(Protocol):
@@ -203,6 +212,7 @@ class Pipeline:
         self._source = source
         self._output = output
         self._settings = settings
+        set_output_color_only(output, settings.color_only)
         self._runner = runner
         self._clock = clock
         self._on_status = on_status
@@ -299,6 +309,7 @@ class Pipeline:
         the liveliness at the next capture; the lights stay claimed.
         """
         self._settings = settings
+        set_output_color_only(self._output, settings.color_only)
 
     async def _async_run(self) -> StopReason:
         try:
@@ -596,9 +607,11 @@ class Pipeline:
             brightness,
             adaptive_brightness=self._settings.adaptive_brightness,
             minimum_brightness=self._settings.minimum_brightness / 100,
+            color_only=self._settings.color_only,
         )
         if self._test is not None:
-            if (test := self._test.colors(now, brightness)) is not None:
+            test = self._test.colors(now, brightness, color_only=True)
+            if test is not None:
                 self._test_sent = test
                 return test
             # Over: the next frame fades in from the test's last colours.
@@ -638,7 +651,14 @@ class Pipeline:
             raise _NoPicture
         if self._fade_back is not None and self._test is None:
             # The light test is over: fade from its last colours to the picture.
-            self._lights.fade_in(self._fade_back)
+            self._lights.fade_in(
+                self._fade_back,
+                chroma={
+                    color.channel_id: color.color_only_rgb
+                    for color in self._test_sent
+                    if color.color_only_rgb is not None
+                },
+            )
             self._fade_back = None
         self._lights.set_target(
             colors,
@@ -693,7 +713,12 @@ class Pipeline:
 
 
 async def run_light_test(
-    output: LightOutput, brightness: float, runner: Runner, clock: Clock
+    output: LightOutput,
+    brightness: float,
+    runner: Runner,
+    clock: Clock,
+    *,
+    color_only: bool = False,
 ) -> StopReason | None:
     """Claim the lights for the light test only, show it, and release them (#182).
 
@@ -705,6 +730,7 @@ async def run_light_test(
     """
     cancelled = False
     try:
+        set_output_color_only(output, color_only)
         result = await _async_light_test(output, brightness, runner, clock)
     except asyncio.CancelledError:
         cancelled = True
@@ -733,7 +759,8 @@ async def _async_light_test(
         return _START_ERRORS[type(err)]
     test = LightTest(await runner(pattern_colors, channels), clock.now())
     tick = 1 / output.max_rate_hz
-    while (colors := test.colors(clock.now(), brightness)) is not None:
+    # Both streams are available if the user changes ownership mid-test.
+    while (colors := test.colors(clock.now(), brightness, color_only=True)) is not None:
         output.send(colors)
         await clock.sleep(tick)
     return None

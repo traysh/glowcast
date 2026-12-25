@@ -16,7 +16,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -26,8 +25,10 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    BRIGHTNESS_MODES,
     CONF_ADAPTIVE_BRIGHTNESS,
     CONF_BRIGHTNESS,
+    CONF_BRIGHTNESS_MODE,
     CONF_INTENSITY,
     CONF_LIVELINESS,
     CONF_MINIMUM_BRIGHTNESS,
@@ -243,6 +244,7 @@ class GlowcastOptionsBase(OptionsFlow):
             updated = read_settings(
                 {
                     CONF_ADAPTIVE_BRIGHTNESS: settings.adaptive_brightness,
+                    CONF_BRIGHTNESS_MODE: settings.brightness_mode,
                     CONF_MINIMUM_BRIGHTNESS: settings.minimum_brightness,
                     **user_input,
                 }
@@ -261,9 +263,15 @@ class GlowcastOptionsBase(OptionsFlow):
                         _percentage(1, 100)
                     ),
                     vol.Optional(
-                        CONF_ADAPTIVE_BRIGHTNESS,
-                        default=settings.adaptive_brightness,
-                    ): BooleanSelector(),
+                        CONF_BRIGHTNESS_MODE,
+                        default=settings.brightness_mode,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=BRIGHTNESS_MODES,
+                            translation_key=CONF_BRIGHTNESS_MODE,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Optional(
                         CONF_MINIMUM_BRIGHTNESS,
                         default=settings.minimum_brightness,

@@ -78,7 +78,9 @@ class LightTest:
             state.set_target(colors, False, start)
             self._steps.append(state)
 
-    def colors(self, now: float, brightness: float) -> list[ChannelColor] | None:
+    def colors(
+        self, now: float, brightness: float, *, color_only: bool = False
+    ) -> list[ChannelColor] | None:
         """The colours to send at `now`, with brightness (0-1) and the glow as
         for a picture; None once the test is over."""
         index = int((now - self._start) // STEP)
@@ -86,4 +88,4 @@ class LightTest:
             index = 0
         if index >= len(self._steps):
             return None
-        return self._steps[index].colors(now, brightness)
+        return self._steps[index].colors(now, brightness, color_only=color_only)

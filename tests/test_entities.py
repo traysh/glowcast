@@ -59,7 +59,7 @@ BRIDGE_ID = "bridge-unique-id"
 SWITCH = "switch.glowcast_living_room_tv"
 BRIGHTNESS = "number.glowcast_living_room_tv_brightness"
 MINIMUM_BRIGHTNESS = "number.glowcast_living_room_tv_minimum_brightness"
-ADAPTIVE_BRIGHTNESS = "switch.glowcast_living_room_tv_adaptive_brightness"
+BRIGHTNESS_MODE = "select.glowcast_living_room_tv_brightness_mode"
 INTENSITY = "number.glowcast_living_room_tv_intensity"
 UPDATE_RATE = "select.glowcast_living_room_tv_update_rate"
 LIVELINESS = "select.glowcast_living_room_tv_liveliness"
@@ -192,7 +192,7 @@ def has_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) -> bool:
             {
                 BRIGHTNESS: "Brightness",
                 MINIMUM_BRIGHTNESS: "Minimum brightness",
-                ADAPTIVE_BRIGHTNESS: "Adaptive brightness",
+                BRIGHTNESS_MODE: "Brightness mode",
                 INTENSITY: "Intensity",
                 UPDATE_RATE: "Update rate",
                 LIVELINESS: "Liveliness",
@@ -205,7 +205,7 @@ def has_issue(hass: HomeAssistant, entry: ConfigEntry, key: str) -> bool:
             {
                 BRIGHTNESS: "Helderheid",
                 MINIMUM_BRIGHTNESS: "Minimale helderheid",
-                ADAPTIVE_BRIGHTNESS: "Adaptieve helderheid",
+                BRIGHTNESS_MODE: "Helderheidsmodus",
                 INTENSITY: "Intensiteit",
                 UPDATE_RATE: "Updatefrequentie",
                 LIVELINESS: "Levendigheid",
@@ -240,7 +240,7 @@ async def test_the_entities(
         entry.entry_id,  # the switch, as in v0.1
         f"{entry.entry_id}_brightness",
         f"{entry.entry_id}_minimum_brightness",
-        f"{entry.entry_id}_adaptive_brightness",
+        f"{entry.entry_id}_brightness_mode",
         f"{entry.entry_id}_intensity",
         f"{entry.entry_id}_update_rate",
         f"{entry.entry_id}_liveliness",
@@ -358,17 +358,26 @@ async def test_brightness_mode_changes_without_restart(
     hass: HomeAssistant, fakes: FakeAdapters
 ) -> None:
     entry = await setup(hass)
-    assert state(hass, ADAPTIVE_BRIGHTNESS) == STATE_ON
+    assert state(hass, BRIGHTNESS_MODE) == "adaptive"
+    assert hass.states.get(BRIGHTNESS_MODE).attributes["options"] == [
+        "adaptive", "fixed", "color_only"
+    ]
     assert float(state(hass, MINIMUM_BRIGHTNESS)) == 0
     await switch(hass, SERVICE_TURN_ON)
-    await call(hass, "switch", SERVICE_TURN_OFF, entity_id=ADAPTIVE_BRIGHTNESS)
+    await select(hass, BRIGHTNESS_MODE, "fixed")
     await set_number(hass, MINIMUM_BRIGHTNESS, 50)
     [running] = FakePipeline.instances
     assert running.updates[-1].adaptive_brightness is False
     assert running.updates[-1].minimum_brightness == 50
     assert entry.options["adaptive_brightness"] is False
     assert entry.options["minimum_brightness"] == 50
-    await call(hass, "switch", SERVICE_TURN_ON, entity_id=ADAPTIVE_BRIGHTNESS)
+    await select(hass, BRIGHTNESS_MODE, "color_only")
+    assert running.updates[-1].color_only
+    assert entry.options["brightness_mode"] == "color_only"
+    assert running.updates[-1].adaptive_brightness is False
+    await select(hass, BRIGHTNESS_MODE, "adaptive")
+    assert not running.updates[-1].color_only
+    assert "brightness_mode" not in entry.options
     await set_number(hass, MINIMUM_BRIGHTNESS, 0)
     assert running.updates[-1].adaptive_brightness is True
     assert running.updates[-1].minimum_brightness == 0
@@ -839,9 +848,9 @@ async def test_an_unknown_output_type_still_gets_the_common_settings(
         "number",
         "select",
         "select",
+        "select",
         "sensor",
         "sensor",
-        "switch",
         "switch",
     ]
 
@@ -855,3 +864,19 @@ def test_an_output_type_without_its_own_entities() -> None:
     )
     assert output_type.entities == {}
     assert set(OUTPUTS["hue_entertainment"].entities) == {Platform.SELECT}
+
+
+async def test_brightness_mode_migrates_legacy_switch(
+    hass: HomeAssistant, fakes: FakeAdapters
+) -> None:
+    entry = await setup(hass, {**OPTIONS, "adaptive_brightness": False})
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "switch", DOMAIN, f"{entry.entry_id}_adaptive_brightness",
+        config_entry=entry, suggested_object_id="old_adaptive_brightness",
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    assert registry.async_get(old.entity_id) is None
+    assert state(hass, BRIGHTNESS_MODE) == "fixed"
+    assert entry.options["adaptive_brightness"] is False

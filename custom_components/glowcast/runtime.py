@@ -35,6 +35,7 @@ from .core.ports import (
     SourceAuthFailed,
     SourceNotSupported,
     SourceUnavailable,
+    set_output_color_only,
 )
 from .hardware_check import async_notify_done, async_run_check
 from .issues import Issue
@@ -117,6 +118,7 @@ class GlowcastData:
         self._look: asyncio.Task[bool] | None = None
         # The light test while Glowcast does not sync (#182).
         self._test: asyncio.Task[None] | None = None
+        self._test_output: LightOutput | None = None
         # The hardware check (#115): the one running, whether it captures,
         # and the last result (in memory only, for the diagnostics).
         self._check: asyncio.Task[None] | None = None
@@ -382,24 +384,38 @@ class GlowcastData:
             )
             return
         output = output_type.create(self._hass, data, options)
+        self._test_output = output
         _LOGGER.info("Glowcast %s tests the lights", title)
         self._test = self._entry.async_create_background_task(
             self._hass,
             self._async_test(
-                output_type, output, read_settings(options).brightness / 100
+                output_type,
+                output,
+                read_settings(options).brightness / 100,
             ),
             f"glowcast {title} light test",
         )
 
     async def _async_test(
-        self, output_type: OutputType, output: LightOutput, brightness: float
+        self,
+        output_type: OutputType,
+        output: LightOutput,
+        brightness: float,
     ) -> None:
         """Run the light test while Glowcast does not sync; log why it could
         not claim the lights (no repair issue or reauth: the next switch-on
         does that)."""
-        reason = await run_light_test(
-            output, brightness, self._hass.async_add_executor_job, MonotonicClock()
-        )
+        try:
+            reason = await run_light_test(
+                output,
+                brightness,
+                self._hass.async_add_executor_job,
+                MonotonicClock(),
+                color_only=read_settings(self._entry.options).color_only,
+            )
+        finally:
+            if self._test_output is output:
+                self._test_output = None
         if reason is not None:
             issue, placeholders = output_type.stop_issues.get(reason), {}
             if issue is None and (detail := self._stop_detail(reason)) is not None:
@@ -485,11 +501,13 @@ class GlowcastData:
         task = self._test
         if task is None or task.done():
             self._test = None
+            self._test_output = None
             return
         task.cancel()
         await asyncio.wait({task})
         if self._test is task:
             self._test = None
+            self._test_output = None
 
     async def _async_stop(self) -> None:
         if self._pipeline is not None:
@@ -514,6 +532,10 @@ class GlowcastData:
         options.
         """
         options = self._entry.options
+        if self._test_output is not None:
+            set_output_color_only(
+                self._test_output, read_settings(options).color_only
+            )
         if output_types(options) != output_types({CONF_OUTPUT: self._output}):
             # Another output type (or another combination of them) has other
             # entities: reload the entry, which stops syncing and adds the new

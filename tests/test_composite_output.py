@@ -494,3 +494,17 @@ async def test_a_failed_retry_of_the_last_part_is_output_gone() -> None:
     await settle()
     with pytest.raises(OutputGone):
         await p.output.check()
+
+
+async def test_combined_preserves_independent_chromaticity() -> None:
+    p = Parts()
+    await p.start()
+    p.output.send([
+        ChannelColor(c.id, (0.2, 0.1, 0), (1.0, 0.5, 0))
+        for c in p.channels
+    ])
+    for part in (p.area, p.lights):
+        assert all(
+            c.color_only_rgb == (1.0, 0.5, 0)
+            for c in part.sent[0][1]
+        )

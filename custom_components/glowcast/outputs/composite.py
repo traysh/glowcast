@@ -30,7 +30,13 @@ from dataclasses import dataclass, field, replace
 
 from ..core.models import Channel, ChannelColor
 from ..core.pipeline import LOST_AGAIN_WINDOW, LOST_RETRY_DELAY, Clock, MonotonicClock
-from ..core.ports import LightOutput, OutputAuthFailed, OutputGone, OutputLost
+from ..core.ports import (
+    LightOutput,
+    OutputAuthFailed,
+    OutputGone,
+    OutputLost,
+    set_output_color_only,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -136,6 +142,11 @@ class CompositeOutput:
             )
         return channels
 
+    def set_color_only(self, enabled: bool) -> None:
+        """Forward the optional mode to supporting outputs only."""
+        for part in self._parts:
+            set_output_color_only(part.output, enabled)
+
     def send(self, colors: list[ChannelColor]) -> None:
         """Hand each running part its own colours, when its turn has come."""
         now = self._clock.now()
@@ -144,7 +155,7 @@ class CompositeOutput:
             index, separator, channel_id = color.channel_id.partition(SEPARATOR)
             if separator and index.isdigit():
                 per_part.setdefault(int(index), []).append(
-                    ChannelColor(channel_id, color.rgb)
+                    replace(color, channel_id=channel_id)
                 )
         for part in self._parts:
             if not part.running or now + self._tolerance < part.next_send:

@@ -135,3 +135,9 @@ class LightOutput(Protocol):
 
     async def close(self) -> None:
         """Release network resources; after stop()."""
+
+
+def set_output_color_only(output: LightOutput, enabled: bool) -> None:
+    """Set the optional ownership capability without changing other outputs."""
+    if (setter := getattr(output, "set_color_only", None)) is not None:
+        setter(enabled)

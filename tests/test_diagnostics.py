@@ -187,6 +187,7 @@ async def test_the_download_while_syncing(
     assert diagnostics["settings"] == {
         "brightness": 60,
         "adaptive_brightness": True,
+        "brightness_mode": "adaptive",
         "minimum_brightness": 0,
         "intensity": 120,
         "update_rate": "maximum",

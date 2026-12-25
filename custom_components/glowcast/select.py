@@ -11,7 +11,14 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_LIVELINESS, CONF_UPDATE_RATE, LIVELINESS_LEVELS, UPDATE_RATES
+from .const import (
+    BRIGHTNESS_MODES,
+    CONF_BRIGHTNESS_MODE,
+    CONF_LIVELINESS,
+    CONF_UPDATE_RATE,
+    LIVELINESS_LEVELS,
+    UPDATE_RATES,
+)
 from .core.liveliness import Liveliness
 from .core.pipeline import UpdateRate
 from .entity import GlowcastSettingEntity
@@ -27,6 +34,7 @@ async def async_setup_entry(
     """Add the update rate and the liveliness, and the output type's own selects."""
     async_add_entities(
         [
+            GlowcastBrightnessMode(hass, entry),
             GlowcastUpdateRate(hass, entry),
             GlowcastLiveliness(hass, entry),
             *output_entities(hass, entry, Platform.SELECT),
@@ -70,3 +78,32 @@ class GlowcastLiveliness(GlowcastSettingEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Store a new level; the pipeline uses it from its next capture."""
         self._store(replace(self._settings, liveliness=Liveliness(option)))
+
+
+class GlowcastBrightnessMode(GlowcastSettingEntity, SelectEntity):
+    """Adaptive, fixed or colour only (Home Assistant lights)."""
+
+    _attr_options = BRIGHTNESS_MODES
+
+    def __init__(self, hass: HomeAssistant, entry: GlowcastConfigEntry) -> None:
+        super().__init__(hass, entry, CONF_BRIGHTNESS_MODE)
+
+    @property
+    def current_option(self) -> str:
+        return self._settings.brightness_mode
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in BRIGHTNESS_MODES:
+            raise ValueError(f"Unknown brightness mode: {option}")
+        settings = self._settings
+        self._store(
+            replace(
+                settings,
+                color_only=option == "color_only",
+                adaptive_brightness=(
+                    settings.adaptive_brightness
+                    if option == "color_only"
+                    else option == "adaptive"
+                ),
+            )
+        )

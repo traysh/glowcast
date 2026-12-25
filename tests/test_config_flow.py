@@ -639,7 +639,7 @@ async def test_brightness_options_flow(hass: HomeAssistant) -> None:
         result["flow_id"], {"area": "area-tv"}
     )
     schema = {str(key): key for key in result["data_schema"].schema}
-    assert schema["adaptive_brightness"].default() is True
+    assert schema["brightness_mode"].default() == "adaptive"
     assert schema["minimum_brightness"].default() == 0
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -647,7 +647,7 @@ async def test_brightness_options_flow(hass: HomeAssistant) -> None:
             "brightness": 100,
             "intensity": 100,
             "update_rate": "high",
-            "adaptive_brightness": False,
+            "brightness_mode": "fixed",
             "minimum_brightness": 50,
         },
     )
@@ -660,7 +660,7 @@ async def test_brightness_options_flow(hass: HomeAssistant) -> None:
         result["flow_id"], {"area": "area-tv"}
     )
     schema = {str(key): key for key in result["data_schema"].schema}
-    assert schema["adaptive_brightness"].default() is False
+    assert schema["brightness_mode"].default() == "fixed"
     assert schema["minimum_brightness"].default() == 50
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -668,7 +668,7 @@ async def test_brightness_options_flow(hass: HomeAssistant) -> None:
             "brightness": 100,
             "intensity": 100,
             "update_rate": "high",
-            "adaptive_brightness": True,
+            "brightness_mode": "adaptive",
             "minimum_brightness": 0,
         },
     )
@@ -1345,3 +1345,29 @@ async def test_screen_reauth_of_a_loaded_entry_does_not_reload_it(
     assert entry.state is ConfigEntryState.LOADED
     assert "should use it for scheduling a reload" not in caplog.text
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_color_only_options_keep_fallback_and_minimum(hass: HomeAssistant) -> None:
+    entry = glowcast_entry(
+        hass, {"adaptive_brightness": False, "minimum_brightness": 45}
+    )
+    result = await open_area_options(hass, entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"area": "area-tv"}
+    )
+    schema = {str(key): key for key in result["data_schema"].schema}
+    assert schema["brightness_mode"].default() == "fixed"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            "brightness": 60,
+            "intensity": 100,
+            "update_rate": "high",
+            "brightness_mode": "color_only",
+            "minimum_brightness": 45,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["brightness_mode"] == "color_only"
+    assert entry.options["adaptive_brightness"] is False
+    assert entry.options["minimum_brightness"] == 45

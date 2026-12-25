@@ -128,3 +128,28 @@ def test_the_levels_offered_come_from_the_enum() -> None:
     """Calm, Normal, Lively, in the order of the dropdown (#16)."""
     assert LIVELINESS_LEVELS == ["calm", "normal", "lively"]
     assert all(Liveliness(level) for level in LIVELINESS_LEVELS)
+
+
+@pytest.mark.parametrize(
+    ("options", "mode", "fallback"),
+    [
+        ({}, "adaptive", True),
+        ({"adaptive_brightness": False}, "fixed", False),
+        ({"brightness_mode": "color_only"}, "color_only", True),
+        (
+            {"brightness_mode": "color_only", "adaptive_brightness": False},
+            "color_only",
+            False,
+        ),
+        ({"brightness_mode": "invalid"}, "adaptive", True),
+        ({"brightness_mode": "fixed"}, "fixed", False),
+        ({"brightness_mode": "adaptive", "adaptive_brightness": False},
+         "adaptive", True),
+    ],
+)
+def test_color_only_migration_and_round_trip(options, mode, fallback) -> None:
+    settings = read_settings(options)
+    assert settings.brightness_mode == mode
+    assert settings.adaptive_brightness is fallback
+    assert read_settings(write_settings(settings)) == settings
+    assert "brightness_mode" not in merge_settings(options, read_settings({}))

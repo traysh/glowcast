@@ -175,19 +175,19 @@
         "description": "Deze instellingen staan ook op de apparaatpagina van Glowcast, onder Configuratie. Daar kun je ze tijdens het synchroniseren wijzigen en in automatiseringen gebruiken.",
         "data": {
           "brightness": "Helderheid",
-          "adaptive_brightness": "Adaptieve helderheid",
           "minimum_brightness": "Minimale helderheid",
           "intensity": "Intensiteit",
           "update_rate": "Updatefrequentie",
-          "liveliness": "Levendigheid"
+          "liveliness": "Levendigheid",
+          "brightness_mode": "Helderheidsmodus"
         },
         "data_description": {
           "brightness": "Hoe fel de lampen maximaal zijn.",
-          "adaptive_brightness": "Volg de helderheid van het beeld. Zet uit voor constante helderheid; zwarte gebieden behouden de warme gloed.",
           "minimum_brightness": "Minimale helderheid in adaptieve modus, begrensd door Helderheid. Zwart en overgangen naar zwart zijn uitgezonderd.",
           "intensity": "Hoe levendig de kleuren zijn: 0% is bijna wit, 100% is zoals op het scherm, 200% is extra levendig.",
           "update_rate": "Hoe vaak het beeld wordt gelezen. De lampen faden er altijd vloeiend tussendoor.",
-          "liveliness": "Hoe levendig de lampen reageren. Rustig: alles fadet zacht, ook scènewissels, met zachtere kleuren. Normaal: scènewissels zie je meteen, kleine veranderingen blijven zacht. Levendig: meer veranderingen zie je meteen, met verzadigder kleuren."
+          "liveliness": "Hoe levendig de lampen reageren. Rustig: alles fadet zacht, ook scènewissels, met zachtere kleuren. Normaal: scènewissels zie je meteen, kleine veranderingen blijven zacht. Levendig: meer veranderingen zie je meteen, met verzadigder kleuren.",
+          "brightness_mode": "Adaptief volgt het beeld; vast gebruikt de ingestelde helderheid. Alleen kleur laat helderheid en aan/uit van Home Assistant-lampen aan andere regelaars. Hue Entertainment behoudt de vorige helderheidsmodus."
         }
       },
       "bridge": {
@@ -324,6 +324,13 @@
         "ambient": "Sfeer (het midden van het beeld)",
         "custom": "Fijn afstellen"
       }
+    },
+    "brightness_mode": {
+      "options": {
+        "adaptive": "Adaptief",
+        "fixed": "Vast",
+        "color_only": "Alleen kleur (HA-lampen)"
+      }
     }
   },
   "entity": {
@@ -333,11 +340,6 @@
       },
       "hardware_check": {
         "name": "Hardwarecontrole uitvoeren"
-      }
-    },
-    "switch": {
-      "adaptive_brightness": {
-        "name": "Adaptieve helderheid"
       }
     },
     "number": {
@@ -376,6 +378,14 @@
         "name": "Lampen",
         "state": {
           "chosen_lights": "Gekozen lampen"
+        }
+      },
+      "brightness_mode": {
+        "name": "Helderheidsmodus",
+        "state": {
+          "adaptive": "Adaptief",
+          "fixed": "Vast",
+          "color_only": "Alleen kleur (HA-lampen)"
         }
       }
     },

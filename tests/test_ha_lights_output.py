@@ -813,3 +813,180 @@ async def test_a_colour_the_light_did_not_take_is_sent_again(
     assert "did not answer" not in caplog.text
     assert "HomeAssistantError" in caplog.text
     await output.stop()
+
+
+async def test_color_only_never_sends_brightness_or_changes_power(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    on = add_light(hass, "on_lamp")
+    off = add_light(hass, "off_lamp", state="off")
+    clock = Clock()
+    output = HaLightsOutput(hass, lights_output(on, off), now=clock, color_only=True)
+    channels = await output.start()
+    output.send([
+        ChannelColor(c.id, (0.02, 0.01, 0.0), (0.0, 0.5, 1.0))
+        for c in channels
+    ])
+    await hass.async_block_till_done()
+    assert [call.data for call in turn_on] == [{
+        "entity_id": on.entity_id,
+        "rgb_color": [0, 128, 255],
+        "transition": 1.0,
+    }]
+    # A brightness-only external change does not cause a redundant colour.
+    hass.states.async_set(on.entity_id, "on", {**ON, "brightness": 190})
+    clock.time = 1.0
+    output.send([
+        ChannelColor(c.id, (0.8, 0.4, 0.0), (0.0, 0.5, 1.0))
+        for c in channels
+    ])
+    await hass.async_block_till_done()
+    assert len(turn_on) == 1
+    # External power changes are respected; newly on lights can follow.
+    hass.states.async_set(on.entity_id, "off")
+    hass.states.async_set(off.entity_id, "on", {**ON, "brightness": 150})
+    clock.time = 2.0
+    colors(output, channels)
+    await hass.async_block_till_done()
+    assert turn_on[-1].data["entity_id"] == off.entity_id
+    assert "brightness" not in turn_on[-1].data
+    turn_on.clear()
+    await output.stop()
+    assert turn_on == []
+    assert turn_off == []
+
+
+async def test_color_only_restores_color_but_not_external_brightness(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    light = add_light(hass, "lamp")
+    output = HaLightsOutput(hass, lights_output(light), now=Clock(), color_only=True)
+    channels = await output.start()
+    colors(output, channels)
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        light.entity_id, "on",
+        {
+            "supported_color_modes": ["xy", "color_temp"],
+            "color_mode": "hs",
+            "hs_color": [0, 100],
+            "brightness": 207,
+        },
+    )
+    turn_on.clear()
+    await output.stop()
+    await output.stop()
+    assert [call.data for call in turn_on] == [{
+        "entity_id": light.entity_id, "xy_color": [0.3, 0.3]
+    }]
+    assert turn_off == []
+    # A quick re-claim before the device reports its restored colour must
+    # retain the old colour but not substitute the original brightness.
+    await output.start()
+    assert output._saved[0].attributes["brightness"] == 207
+    assert output._saved[0].attributes["xy_color"] == [0.3, 0.3]
+    await output.stop()
+
+
+async def test_color_only_live_mode_switch_and_restore_baseline(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    light = add_light(hass, "lamp")
+    clock = Clock()
+    output = HaLightsOutput(hass, lights_output(light), now=clock)
+    channels = await output.start()
+    colors(output, channels)
+    await hass.async_block_till_done()
+    assert "brightness" in turn_on[-1].data
+    output.set_color_only(True)
+    clock.time = 1.0
+    colors(output, channels)
+    await hass.async_block_till_done()
+    assert "brightness" not in turn_on[-1].data
+    hass.states.async_set(light.entity_id, "on", {**ON, "brightness": 188})
+    output.set_color_only(False)
+    clock.time = 2.0
+    colors(output, channels)
+    await hass.async_block_till_done()
+    assert "brightness" in turn_on[-1].data
+    await output.stop()
+    assert turn_on[-1].data["brightness"] == 188
+    assert turn_off == []
+
+
+async def test_color_only_skips_explicit_group_with_off_member(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    on = add_light(hass, "member_on")
+    off = add_light(hass, "member_off", state="off")
+    group = add_light(
+        hass, "group", platform="group",
+        members=[on.entity_id, off.entity_id],
+    )
+    output = HaLightsOutput(hass, lights_output(group), now=Clock(), color_only=True)
+    channels = await output.start()
+    colors(output, channels)
+    await hass.async_block_till_done()
+    await output.stop()
+    assert turn_on == []
+    assert turn_off == []
+
+
+async def test_color_only_resends_same_color_after_power_cycle(
+    hass: HomeAssistant, turn_on: list[ServiceCall]
+) -> None:
+    light = add_light(hass, "lamp")
+    clock = Clock()
+    output = HaLightsOutput(hass, lights_output(light), now=clock, color_only=True)
+    channels = await output.start()
+    colors(output, channels)
+    await hass.async_block_till_done()
+    hass.states.async_set(light.entity_id, "off")
+    hass.states.async_set(light.entity_id, "on", ON)
+    clock.time = 1.0
+    colors(output, channels)
+    await hass.async_block_till_done()
+    assert len(turn_on) == 2
+    assert all("brightness" not in call.data for call in turn_on)
+    await output.stop()
+
+
+async def test_color_only_standalone_light_test(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    on = add_light(hass, "left")
+    off = add_light(hass, "right", state="off")
+    clock = FakeClock()
+    output = HaLightsOutput(
+        hass, lights_output(on, off, left=(-1, 0), right=(1, 0)), now=clock.now
+    )
+
+    async def runner(func: Any, *args: Any) -> Any:
+        return func(*args)
+
+    task = asyncio.ensure_future(
+        run_light_test(output, 0.1, runner, clock, color_only=True)
+    )
+    await clock.advance(2 * STEP + 1)
+    await hass.async_block_till_done()
+    assert await task is None
+    assert turn_on
+    assert all(call.data["entity_id"] == on.entity_id for call in turn_on)
+    assert all("brightness" not in call.data for call in turn_on)
+    assert turn_on[-1].data["xy_color"] == [0.3, 0.3]
+    assert turn_off == []
+
+
+async def test_color_only_rechecks_power_before_dispatch(
+    hass: HomeAssistant, turn_on: list[ServiceCall], turn_off: list[ServiceCall]
+) -> None:
+    light = add_light(hass, "lamp")
+    output = HaLightsOutput(hass, lights_output(light), now=Clock(), color_only=True)
+    channels = await output.start()
+    colors(output, channels)
+    # The task was queued, but the service call has not yet started.
+    hass.states.async_set(light.entity_id, "off")
+    await hass.async_block_till_done()
+    await output.stop()
+    assert turn_on == []
+    assert turn_off == []

@@ -40,6 +40,7 @@ from ..const import CONF_OUTPUT
 from ..core.models import Channel, ChannelColor
 from ..core.ports import OutputLost, OutputNotFound, OutputUnavailable
 from ..issues import Issue
+from ..settings import read_settings
 from .blocks import other_block
 from .colors import at_level, average
 from .ha_lights_schedule import NETWORK_COMMANDS_PER_SECOND, Schedule, network_of
@@ -114,6 +115,8 @@ LEFT_OUT = "glowcast_ha_lights_left_out"
 # Where the states restored at a release are kept, per light entity, across
 # outputs: every start of the pipeline builds a new output (hass.data key).
 RESTORED = "glowcast_ha_lights_restored"
+# Keep colour-only release memory separate from full-state restoration.
+COLOR_RESTORED = "glowcast_ha_lights_color_restored"
 # The attribute that restores a light's colour, per colour mode.
 COLOR_ATTRIBUTES = {
     ColorMode.HS: "hs_color",
@@ -147,6 +150,8 @@ class HaLightsOutput:
         now: Callable[[], float] | None = None,
         area_lights: Callable[[], Awaitable[set[str]]] | None = None,
         left_out_key: str = "",
+        *,
+        color_only: bool = False,
     ) -> None:
         """Initialize for the output block in the entry's options.
 
@@ -162,8 +167,11 @@ class HaLightsOutput:
         self._left_out_key = left_out_key
         self._lights: dict[str, Light] = {}
         self._schedule: Schedule | None = None
-        self._colors: dict[str, tuple[int, int, int, int]] = {}
-        self._sent: dict[str, tuple[int, int, int, int]] = {}
+        self._color_only = color_only
+        self._colors: dict[str, tuple[int, int, int, int | None]] = {}
+        self._sent: dict[str, tuple[int, int, int, int | None]] = {}
+        self._power: dict[str, tuple[datetime, ...]] = {}
+        self._touched: set[str] = set()
         self._in_flight: dict[str, asyncio.Task[None]] = {}
         # Each light's state from before Glowcast claimed it (for a group, its
         # members' states); None once restored.
@@ -239,12 +247,18 @@ class HaLightsOutput:
                 for light in lights
                 for member in restore_lights(self._hass, light.entity_id)
             )
-            if (state := _state_to_restore(self._hass, entity_id)) is not None
+            if (
+                state := _state_to_restore(
+                    self._hass, entity_id, color_only=self._color_only
+                )
+            ) is not None
         ]
         self._lights = {light.registry_id: light for light in lights}
         self._schedule = Schedule(networks)
         self._colors = {}
         self._sent = {}
+        self._power = {}
+        self._touched = set()
         self._next_check = self._now() + CHECK_INTERVAL
         positions = _positions(self._output)
         saved = {state.entity_id: state for state in self._saved}
@@ -262,6 +276,26 @@ class HaLightsOutput:
             for light in lights
         ]
 
+    def set_color_only(self, enabled: bool) -> None:
+        """Change ownership live, discarding commands for the previous mode."""
+        if enabled == self._color_only:
+            return
+        if not enabled and self._saved is not None:
+            # Reacquire brightness/power from their current externally chosen
+            # values, not from before the colour-only session.
+            self._saved = [
+                _with_saved_color(current, saved)
+                if (current := self._hass.states.get(saved.entity_id)) is not None
+                else saved
+                for saved in self._saved
+            ]
+        self._color_only = enabled
+        self._colors.clear()
+        self._sent.clear()
+        self._power.clear()
+        for task in self._in_flight.values():
+            task.cancel()
+
     def send(self, colors: list[ChannelColor]) -> None:
         """Keep the colours; send them to the lights whose turn it is."""
         schedule = self._schedule
@@ -269,7 +303,21 @@ class HaLightsOutput:
             return
         for color in colors:
             if color.channel_id in self._lights:
-                self._colors[color.channel_id] = _command(color.rgb)
+                rgb = color.rgb
+                if self._color_only and color.color_only_rgb is not None:
+                    rgb = color.color_only_rgb
+                self._colors[color.channel_id] = _command(
+                    rgb, color_only=self._color_only
+                )
+                if self._color_only:
+                    entity_id = self._lights[color.channel_id].entity_id
+                    power = _on_signature(self._hass, entity_id)
+                    if power is None or self._power.get(color.channel_id) != power:
+                        self._sent.pop(color.channel_id, None)
+                    if power is None:
+                        self._power.pop(color.channel_id, None)
+                    else:
+                        self._power[color.channel_id] = power
         for registry_id in schedule.due(self._now(), self._ready):
             self._async_send(registry_id, schedule.transition(registry_id))
 
@@ -303,6 +351,11 @@ class HaLightsOutput:
             and color != self._sent.get(registry_id)
             and registry_id not in self._in_flight
             and _available(self._hass, self._lights[registry_id].entity_id)
+            and (
+                not self._color_only
+                or _on_signature(self._hass, self._lights[registry_id].entity_id)
+                is not None
+            )
         )
 
     def _async_send(self, registry_id: str, transition: float) -> None:
@@ -316,23 +369,35 @@ class HaLightsOutput:
         task.add_done_callback(lambda _: self._in_flight.pop(registry_id, None))
 
     async def _async_turn_on(
-        self, registry_id: str, color: tuple[int, int, int, int], transition: float
+        self,
+        registry_id: str,
+        color: tuple[int, int, int, int | None],
+        transition: float,
     ) -> None:
         """Send one colour; it counts as sent only when the light took it."""
         entity_id = self._lights[registry_id].entity_id
         *rgb, brightness = color
+        # Recheck just before dispatch. HA has no atomic conditional turn_on;
+        # a command already sent to a device cannot be recalled.
+        if (brightness is None) != self._color_only:
+            return
+        if self._color_only and _on_signature(self._hass, entity_id) is None:
+            return
+        data = {
+            "entity_id": entity_id,
+            "rgb_color": rgb,
+            "transition": transition,
+        }
+        if brightness is not None:
+            data["brightness"] = brightness
+        # Include attempted commands: a timeout can still reach the device.
+        self._touched.update(restore_lights(self._hass, entity_id))
         try:
             async with asyncio.timeout(COMMAND_TIMEOUT):
                 await self._hass.services.async_call(
                     LIGHT_DOMAIN,
                     "turn_on",
-                    {
-                        "entity_id": entity_id,
-                        "rgb_color": rgb,
-                        "brightness": brightness,
-                        # The light's actual interval, so a change fades.
-                        "transition": transition,
-                    },
+                    data,
                     blocking=True,
                 )
         except (HomeAssistantError, TimeoutError, ValueError) as err:
@@ -353,15 +418,34 @@ class HaLightsOutput:
         saved, self._saved = self._saved, None
         if not saved:
             return
+        color_only = self._color_only
+        if color_only:
+            saved = [state for state in saved if state.entity_id in self._touched]
+        restored: set[str] = set()
+
+        async def restore(state: State) -> None:
+            if await _async_restore(self._hass, state, color_only=color_only):
+                restored.add(state.entity_id)
+
         try:
             async with asyncio.timeout(RESTORE_TIMEOUT):
-                await asyncio.gather(*(_async_restore(self._hass, s) for s in saved))
+                await asyncio.gather(*(restore(s) for s in saved))
         except TimeoutError:
             _LOGGER.warning("Could not restore the lights' state in time")
         restored_at = dt_util.utcnow()
         memory = _restored(self._hass)
+        color_memory = _color_restored(self._hass)
         for state in saved:
-            memory[state.entity_id] = (state, restored_at)
+            if color_only:
+                memory.pop(state.entity_id, None)
+                if state.entity_id in restored:
+                    color_memory[state.entity_id] = (state, restored_at)
+                else:
+                    color_memory.pop(state.entity_id, None)
+            else:
+                color_memory.pop(state.entity_id, None)
+                # Retain the original full-state restore behaviour.
+                memory[state.entity_id] = (state, restored_at)
 
 
 def create(
@@ -373,13 +457,15 @@ def create(
     are left out (#198).
     """
     area = other_block(options, OUTPUT_HUE_ENTERTAINMENT)
+    color_only = read_settings(options).color_only
     if area is None:
-        return HaLightsOutput(hass, options[CONF_OUTPUT])
+        return HaLightsOutput(hass, options[CONF_OUTPUT], color_only=color_only)
     return HaLightsOutput(
         hass,
         options[CONF_OUTPUT],
         area_lights=partial(async_area_lights, hass, data, area),
         left_out_key=_left_out_key(area, options[CONF_OUTPUT]),
+        color_only=color_only,
     )
 
 
@@ -749,18 +835,21 @@ def _count(networks: Iterable[tuple[str, ...]]) -> dict[str, int]:
     return counts
 
 
-def _command(rgb: tuple[float, float, float]) -> tuple[int, int, int, int]:
-    """A colour in 0-1 as (r, g, b, brightness) for light.turn_on.
+def _command(
+    rgb: tuple[float, float, float], *, color_only: bool = False
+) -> tuple[int, int, int, int | None]:
+    """A colour in 0-1 as (r, g, b, brightness or None) for light.turn_on.
 
     Lights take `rgb_color` as the colour only, so the brightness that
     Glowcast's settings and the glow put into the colour goes into
-    `brightness`, and the colour is scaled up to full.
+    `brightness`, and the colour is scaled up to full. In colour-only mode
+    brightness is None, so it is omitted from both commands and deduplication.
     """
     peak = max(rgb)
     if peak <= 0:
-        return (255, 255, 255, 1)
+        return (255, 255, 255, None if color_only else 1)
     r, g, b = (min(255, max(0, round(value / peak * 255))) for value in rgb)
-    return (r, g, b, min(255, max(1, round(peak * 255))))
+    return (r, g, b, None if color_only else min(255, max(1, round(peak * 255))))
 
 
 def _start_rgb(states: Iterable[State | None]) -> tuple[float, float, float] | None:
@@ -801,7 +890,9 @@ def _restored(hass: HomeAssistant) -> dict[str, tuple[State, datetime]]:
     return hass.data.setdefault(RESTORED, {})
 
 
-def _state_to_restore(hass: HomeAssistant, entity_id: str) -> State | None:
+def _state_to_restore(
+    hass: HomeAssistant, entity_id: str, *, color_only: bool = False
+) -> State | None:
     """A light's state to restore later: its own, not Glowcast's colour.
 
     Claimed again soon after a release (the picture is back, a retry, or a
@@ -813,16 +904,33 @@ def _state_to_restore(hass: HomeAssistant, entity_id: str) -> State | None:
     memory = _restored(hass)
     if (restored := memory.get(entity_id)) is not None:
         if state is not None and state.last_updated <= restored[1]:
-            return restored[0]
+            return (
+                _with_saved_color(state, restored[0]) if color_only else restored[0]
+            )
         del memory[entity_id]  # reported since: its own state again
+    color_memory = _color_restored(hass)
+    if (restored := color_memory.get(entity_id)) is not None:
+        if state is not None and state.last_updated <= restored[1]:
+            return _with_saved_color(state, restored[0])
+        del color_memory[entity_id]
     return state
 
 
-async def _async_restore(hass: HomeAssistant, state: State) -> None:
+async def _async_restore(
+    hass: HomeAssistant, state: State, *, color_only: bool = False
+) -> bool:
     """Send a light back to a saved state, also when Home Assistant already
     shows that state (the light's report of Glowcast's colour may be late).
     """
-    if state.state == STATE_OFF:
+    if color_only:
+        # Restore only a known original colour, and only if still on.
+        if state.state != STATE_ON or _on_signature(hass, state.entity_id) is None:
+            return False
+        attribute = COLOR_ATTRIBUTES.get(state.attributes.get("color_mode"))
+        if attribute is None or (value := state.attributes.get(attribute)) is None:
+            return False
+        service, data = "turn_on", {attribute: value}
+    elif state.state == STATE_OFF:
         service, data = "turn_off", {}
     elif state.state == STATE_ON:
         service, data = "turn_on", {}
@@ -834,7 +942,7 @@ async def _async_restore(hass: HomeAssistant, state: State) -> None:
         ) is not None:
             data[attribute] = value
     else:
-        return  # unavailable or unknown: nothing to restore
+        return False  # unavailable or unknown: nothing to restore
     try:
         await hass.services.async_call(
             LIGHT_DOMAIN,
@@ -844,3 +952,48 @@ async def _async_restore(hass: HomeAssistant, state: State) -> None:
         )
     except (HomeAssistantError, ValueError) as err:
         _LOGGER.warning("Could not restore a light's state (%s)", type(err).__name__)
+        return False
+    return True
+
+
+def _on_signature(hass: HomeAssistant, entity_id: str) -> tuple[datetime, ...] | None:
+    """Only address an on light, or a group whose known members are all on.
+
+    Timestamps invalidate the sent colour after an off/on cycle, even if both
+    transitions happened between two send ticks.
+    """
+    ids = dict.fromkeys([entity_id, *restore_lights(hass, entity_id)])
+    changed = []
+    for target in ids:
+        state = hass.states.get(target)
+        if state is None or state.state != STATE_ON:
+            return None
+        changed.append(state.last_changed)
+    return tuple(changed)
+
+
+def _color_restored(hass: HomeAssistant) -> dict[str, tuple[State, datetime]]:
+    return hass.data.setdefault(COLOR_RESTORED, {})
+
+
+def _with_saved_color(current: State, saved: State) -> State:
+    """Use a saved colour without substituting current power or brightness."""
+    if current.state != STATE_ON or saved.state != STATE_ON:
+        return current
+    mode = saved.attributes.get("color_mode")
+    attribute = COLOR_ATTRIBUTES.get(mode)
+    if attribute is None or (value := saved.attributes.get(attribute)) is None:
+        return current
+    attributes = dict(current.attributes)
+    for key in COLOR_ATTRIBUTES.values():
+        attributes.pop(key, None)
+    attributes["color_mode"] = mode
+    attributes[attribute] = value
+    return State(
+        current.entity_id,
+        current.state,
+        attributes,
+        last_changed=current.last_changed,
+        last_updated=current.last_updated,
+        context=current.context,
+    )

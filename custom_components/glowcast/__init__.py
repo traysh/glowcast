@@ -4,7 +4,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN
+from .const import CONF_ADAPTIVE_BRIGHTNESS, DOMAIN
 from .outputs import OUTPUTS
 from .outputs.blocks import output_types
 from .runtime import GlowcastConfigEntry, GlowcastData, async_remove_issues
@@ -21,6 +21,12 @@ PLATFORMS = [
 async def async_setup_entry(hass: HomeAssistant, entry: GlowcastConfigEntry) -> bool:
     """Set up Glowcast from a config entry; syncing is off until switched on."""
     _remove_other_output_entities(hass, entry)
+    # Replace the v0.5.1 switch, retaining its stored setting.
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id(
+        Platform.SWITCH, DOMAIN, f"{entry.entry_id}_{CONF_ADAPTIVE_BRIGHTNESS}"
+    ):
+        registry.async_remove(entity_id)
     entry.runtime_data = data = GlowcastData(hass, entry)
 
     async def _async_ha_stop(event: Event) -> None:

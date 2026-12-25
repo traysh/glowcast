@@ -72,6 +72,7 @@ async def async_get_config_entry_diagnostics(
         "settings": {
             "brightness": settings.brightness,
             "adaptive_brightness": settings.adaptive_brightness,
+            "brightness_mode": settings.brightness_mode,
             "minimum_brightness": settings.minimum_brightness,
             "intensity": settings.intensity,
             "update_rate": settings.update_rate,

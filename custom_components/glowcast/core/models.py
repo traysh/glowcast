@@ -39,3 +39,5 @@ class ChannelColor:
 
     channel_id: str
     rgb: tuple[float, float, float]  # 0.0 - 1.0
+    # Independent chromaticity for outputs that do not own brightness.
+    color_only_rgb: tuple[float, float, float] | None = None
